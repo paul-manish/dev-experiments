@@ -119,11 +119,11 @@ func encryptWithKey(key, data []byte) (ciphertext, iv []byte, err error) {
 func decryptWithKey(key, ciphertext, iv []byte) ([]byte, error) {
 	block, err := aes.NewCipher(key)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("decryptWithKey failed")
 	}
 	gcm, err := cipher.NewGCM(block)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("decryptWithKey failed")
 	}
 	return gcm.Open(nil, iv, ciphertext, nil)
 }
@@ -152,31 +152,31 @@ func envelopeEncrypt(data []byte, passphrase []byte) (string, error) {
 	// Generate random salt for key derivation
 	salt := make([]byte, 16)
 	if _, err := rand.Read(salt); err != nil {
-		return "", err
+		return "", fmt.Errorf("encryption failed")
 	}
 
 	// Derive the Key Encryption Key (KEK) from the passphrase and salt
 	kek, err := DeriveKey(passphrase, salt)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("encryption failed")
 	}
 
 	// Generate a random Data Encryption Key (DEK)
 	dek, err := generateDEK()
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("encryption failed")
 	}
 
 	// Encrypt the DEK with the KEK (key wrapping)
 	encDEK, encDEKIV, err := encryptWithKey(kek, dek)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("encryption failed")
 	}
 
 	// Encrypt the actual data with the DEK
 	encData, encDataIV, err := encryptWithKey(dek, data)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("encryption failed")
 	}
 
 	// Format: <b64(salt)>:<b64(encDEK)>:<b64(encDEKIV)>:<b64(encData)>:<b64(encDataIV)>
@@ -209,45 +209,41 @@ func envelopeEncrypt(data []byte, passphrase []byte) (string, error) {
 func envelopeDecrypt(final string, passphrase []byte) ([]byte, error) {
 	parts := strings.Split(final, ":")
 	if len(parts) != 5 {
-		return nil, fmt.Errorf("invalid envelope")
+		return nil, fmt.Errorf("decryption failed")
 	}
+
+	var decodeErr bool
 
 	// Properly decode each part with error handling
 	salt, err := base64.StdEncoding.DecodeString(parts[0])
-	if err != nil {
-		return nil, fmt.Errorf("failed to decode salt: %w", err)
-	}
+	decodeErr = decodeErr || (err != nil)
 
 	encDEK, err := base64.StdEncoding.DecodeString(parts[1])
-	if err != nil {
-		return nil, fmt.Errorf("failed to decode encDEK: %w", err)
-	}
+	decodeErr = decodeErr || (err != nil)
 
 	encDEKIV, err := base64.StdEncoding.DecodeString(parts[2])
-	if err != nil {
-		return nil, fmt.Errorf("failed to decode encDEKIV: %w", err)
-	}
+	decodeErr = decodeErr || (err != nil)
 
 	encData, err := base64.StdEncoding.DecodeString(parts[3])
-	if err != nil {
-		return nil, fmt.Errorf("failed to decode encData: %w", err)
-	}
+	decodeErr = decodeErr || (err != nil)
 
 	encDataIV, err := base64.StdEncoding.DecodeString(parts[4])
-	if err != nil {
-		return nil, fmt.Errorf("failed to decode encDataIV: %w", err)
+	decodeErr = decodeErr || (err != nil)
+
+	if decodeErr {
+		return nil, fmt.Errorf("decryption failed")
 	}
 
 	// Derive the Key Encryption Key (KEK) from the passphrase and stored salt
 	kek, err := DeriveKey(passphrase, salt)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("decryption failed")
 	}
 
 	// Decrypt the Data Encryption Key (DEK) using the KEK
 	dek, err := decryptWithKey(kek, encDEK, encDEKIV)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("decryption failed")
 	}
 
 	// Decrypt the actual data using the DEK
